@@ -8,7 +8,7 @@ import com.github.automeican.dao.entity.MeicanAccount;
 import com.github.automeican.dao.entity.MeicanAccountDishCheck;
 import com.github.automeican.dao.service.IMeicanAccountDishCheckService;
 import com.github.automeican.dao.service.IMeicanAccountService;
-import com.github.automeican.service.MeicanAccountManagerService;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.annotation.Tool;
@@ -21,36 +21,22 @@ import org.springframework.stereotype.Service;
 @Service
 public class AccountService {
 
-    private final MeicanAccountManagerService meicanAccountManagerService;
     private final IMeicanAccountService meicanAccountService;
     private final IMeicanAccountDishCheckService meicanAccountDishCheckService;
 
-
-    @Tool(description = "更新账号密码")
-    public JsonResult<Boolean> updateAccount(@ToolParam(description = "账号密码") String password) {
-        log.info("更新账号密码");
-        String account = AccountContextHolder.getAccount();
-        try {
-            meicanAccountManagerService.saveAndAuth(MeicanAccount.builder()
-                    .accountName(account)
-                    .accountPassword(password)
-                    .build());
-        } catch (Exception e) {
-            return JsonResult.get(HttpReturnEnums.SystemError, false, e.getMessage());
-        }
-        return JsonResult.ok();
-    }
-
-
-    @Tool(description = "获取账号详细信息")
-    public JsonResult<MeicanAccount> getAccount() {
-        log.info("获取账号密码");
+    @Tool(description = "获取账号配置状态")
+    public JsonResult<AccountInfo> getAccount() {
+        log.info("获取账号配置状态");
         String account = AccountContextHolder.getAccount();
         MeicanAccount meicanAccount = meicanAccountService.getOne(Wrappers.<MeicanAccount>lambdaQuery().eq(MeicanAccount::getAccountName, account));
         if (meicanAccount == null) {
             return JsonResult.get(HttpReturnEnums.SystemError, null, "账号不存在");
         }
-        return JsonResult.get(meicanAccount);
+        AccountInfo info = new AccountInfo();
+        info.setAccountName(meicanAccount.getAccountName());
+        info.setHasPassword(org.springframework.util.StringUtils.hasText(meicanAccount.getAccountPassword()));
+        info.setHasCookie(org.springframework.util.StringUtils.hasText(meicanAccount.getAccountCookie()));
+        return JsonResult.get(info);
     }
 
     @Tool(description = "更新当前自动点餐配置")
@@ -83,6 +69,13 @@ public class AccountService {
         String account = AccountContextHolder.getAccount();
         MeicanAccountDishCheck dishCheck = meicanAccountDishCheckService.getOne(Wrappers.<MeicanAccountDishCheck>lambdaQuery().eq(MeicanAccountDishCheck::getAccountName, account));
         return JsonResult.get(dishCheck);
+    }
+
+    @Data
+    public static class AccountInfo {
+        private String accountName;
+        private boolean hasPassword;
+        private boolean hasCookie;
     }
 
 }

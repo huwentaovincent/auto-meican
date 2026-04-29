@@ -10,7 +10,8 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
+from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -18,15 +19,17 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 import dingtalk_stream
+import requests
 from dingtalk_stream import AckMessage
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai.types import Content, Part
 
-from .agents import root_agent
+from .agents import create_agent
 
 APP_NAME = "auto_meican_dingtalk"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+SUCCESS_CODE = 200
 
 
 def setup_logger() -> logging.Logger:
@@ -43,20 +46,17 @@ class AdkConversationRunner:
     def __init__(self, logger: logging.Logger):
         self.logger = logger
         self.session_service = InMemorySessionService()
-        self.runner = Runner(
-            agent=root_agent,
-            app_name=APP_NAME,
-            session_service=self.session_service,
-        )
+        self.runners: Dict[str, Runner] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
 
-    async def ask(self, user_id: str, session_id: str, text: str) -> str:
+    async def ask(self, user_id: str, session_id: str, text: str, meican_account: str) -> str:
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
             await self._ensure_session(user_id, session_id)
             message = Content(role="user", parts=[Part(text=self._with_runtime_context(text))])
             final_text = ""
-            async for event in self.runner.run_async(
+            runner = self._runner_for_account(meican_account)
+            async for event in runner.run_async(
                 user_id=user_id,
                 session_id=session_id,
                 new_message=message,
@@ -83,6 +83,18 @@ class AdkConversationRunner:
     def _weekday_name(weekday: int) -> str:
         return ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"][weekday]
 
+    def _runner_for_account(self, meican_account: str) -> Runner:
+        runner = self.runners.get(meican_account)
+        if runner is not None:
+            return runner
+        runner = Runner(
+            agent=create_agent(meican_account),
+            app_name=APP_NAME,
+            session_service=self.session_service,
+        )
+        self.runners[meican_account] = runner
+        return runner
+
     async def _ensure_session(self, user_id: str, session_id: str) -> None:
         try:
             session = await self.session_service.get_session(
@@ -101,10 +113,72 @@ class AdkConversationRunner:
         )
 
 
+class MeicanBindingClient:
+    def __init__(self):
+        self.base_url = self._resolve_base_url().rstrip("/")
+        self.session = requests.Session()
+        self.timeout_seconds = float(os.getenv("MEICAN_BACKEND_TIMEOUT_SECONDS", "15"))
+
+    def get_binding(self, external_user_id: str) -> Optional[str]:
+        url = f"{self.base_url}/api/dingtalk/users/{quote(external_user_id, safe='')}/account"
+        payload = self._get_json(url)
+        data = payload.get("data") or {}
+        if data.get("bound"):
+            return data.get("accountName")
+        return None
+
+    def create_binding_link(self, external_user_id: str) -> tuple[str, str]:
+        url = f"{self.base_url}/api/dingtalk/users/{quote(external_user_id, safe='')}/binding-links"
+        payload = self._post_json(url, {})
+        data = payload.get("data") or {}
+        binding_url = data.get("bindingUrl")
+        expires_at = data.get("expiresAt", "")
+        if not binding_url:
+            raise RuntimeError("后端没有返回绑定链接")
+        return binding_url, expires_at
+
+    def _get_json(self, url: str) -> dict:
+        response = self.session.get(url, timeout=self.timeout_seconds)
+        return self._parse_response(response)
+
+    def _post_json(self, url: str, body: dict) -> dict:
+        response = self.session.post(url, json=body, timeout=self.timeout_seconds)
+        return self._parse_response(response)
+
+    @staticmethod
+    def _parse_response(response: requests.Response) -> dict:
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError(f"后端返回非 JSON 响应：HTTP {response.status_code}") from exc
+        if response.status_code >= 400:
+            raise RuntimeError(payload.get("msg") or f"HTTP {response.status_code}")
+        if payload.get("code") != SUCCESS_CODE:
+            raise RuntimeError(payload.get("msg") or "后端返回失败")
+        return payload
+
+    @staticmethod
+    def _resolve_base_url() -> str:
+        explicit = os.getenv("MEICAN_BACKEND_URL") or os.getenv("MEICAN_SERVER_URL")
+        if explicit:
+            return explicit
+        mcp_url = os.getenv("MEICAN_MCP_URL", "http://localhost:8080/sse")
+        parsed = urlparse(mcp_url)
+        if not parsed.scheme or not parsed.netloc:
+            raise RuntimeError("无法从 MEICAN_MCP_URL 推断后端地址，请配置 MEICAN_BACKEND_URL")
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+
 class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
-    def __init__(self, conversation_runner: AdkConversationRunner, logger: logging.Logger):
+    def __init__(
+        self,
+        conversation_runner: AdkConversationRunner,
+        binding_client: MeicanBindingClient,
+        logger: logging.Logger,
+    ):
         super().__init__()
         self.conversation_runner = conversation_runner
+        self.binding_client = binding_client
         self.logger = logger
 
     async def process(self, callback: dingtalk_stream.CallbackMessage):
@@ -122,16 +196,58 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
                 "ding_user",
             )
         )
-        session_id = self._safe_id(
-            "dt_"
-            + self._first_text(getattr(incoming_message, "conversation_id", None), "conversation")
-            + "_"
-            + user_id
-        )
-        self.logger.info("DingTalk message from %s in %s: %s", user_id, session_id, text)
+        conversation_id = self._first_text(getattr(incoming_message, "conversation_id", None), "conversation")
+        direct_chat = self._is_direct_chat(incoming_message)
+        self.logger.info("DingTalk message from %s in %s: %s", user_id, conversation_id, self._masked_text(text))
+
+        if self._looks_like_bind_intent(text):
+            if not direct_chat:
+                self.reply_text(self._binding_help(None, direct_chat=False), incoming_message)
+                return AckMessage.STATUS_OK, "OK"
+            try:
+                binding_url, expires_at = self.binding_client.create_binding_link(user_id)
+                message = "请打开这个一次性链接完成美餐账号绑定：\n" + binding_url
+                if expires_at:
+                    message += f"\n\n链接有效期至：{expires_at}"
+                message += "\n\n不要在聊天里发送美餐密码。"
+                self.reply_text(message, incoming_message)
+            except Exception as exc:
+                self.logger.exception("Create Meican binding link failed")
+                self.reply_text(f"创建绑定链接失败：{exc}", incoming_message)
+            return AckMessage.STATUS_OK, "OK"
+
+        if self._is_binding_status_command(text):
+            try:
+                account = self.binding_client.get_binding(user_id)
+            except Exception as exc:
+                self.logger.exception("Get Meican binding failed")
+                self.reply_text(f"查询绑定失败：{exc}", incoming_message)
+                return AckMessage.STATUS_OK, "OK"
+            if account:
+                self.reply_text(f"你当前绑定的美餐账号是：{account}", incoming_message)
+            else:
+                self.reply_text(self._binding_help(None, direct_chat), incoming_message)
+            return AckMessage.STATUS_OK, "OK"
 
         try:
-            answer = await self.conversation_runner.ask(user_id=user_id, session_id=session_id, text=text)
+            meican_account = self.binding_client.get_binding(user_id)
+        except Exception as exc:
+            self.logger.exception("Get Meican binding failed")
+            self.reply_text(f"查询绑定失败：{exc}", incoming_message)
+            return AckMessage.STATUS_OK, "OK"
+        if not meican_account:
+            self.reply_text(self._binding_help(None, direct_chat), incoming_message)
+            return AckMessage.STATUS_OK, "OK"
+
+        session_id = self._safe_id("dt_" + conversation_id + "_" + user_id + "_" + meican_account)
+
+        try:
+            answer = await self.conversation_runner.ask(
+                user_id=user_id,
+                session_id=session_id,
+                text=text,
+                meican_account=meican_account,
+            )
         except Exception as exc:
             self.logger.exception("ADK invocation failed")
             answer = f"处理失败：{exc}"
@@ -143,6 +259,41 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
         text = getattr(incoming_message, "text", None)
         content = getattr(text, "content", "") if text is not None else ""
         return re.sub(r"@\S+", "", content or "").strip()
+
+    @staticmethod
+    def _is_binding_status_command(text: str) -> bool:
+        return text.strip() in {"我的账号", "绑定状态", "查看绑定", "当前账号"}
+
+    @staticmethod
+    def _looks_like_bind_intent(text: str) -> bool:
+        compact = text.strip()
+        return compact == "/bind" or re.match(r"^(绑定|添加|新增|登录|登陆)", compact) is not None
+
+    @staticmethod
+    def _binding_help(account_name: Optional[str], direct_chat: bool) -> str:
+        if direct_chat:
+            return (
+                "你还没有新增美餐账号。\n"
+                "请在当前单聊发送 /bind，我会给你一个一次性网页链接完成绑定。\n\n"
+                "不要在聊天里发送美餐密码。"
+            )
+        return (
+            "你还没有新增美餐账号。为了避免密码发到群里，请打开和机器人的单聊发送 /bind。\n\n"
+            "绑定成功后再回到群里点单。"
+        )
+
+    @staticmethod
+    def _masked_text(text: str) -> str:
+        masked = re.sub(r"((?:密码|password|pwd)\s*[:：= ]+)\S+", r"\1******", text, flags=re.IGNORECASE)
+        return re.sub(
+            r"^((?:绑定|添加|新增|登录|登陆)(?:美餐|账号|账户)?\s+\S+\s+)\S+$",
+            r"\1******",
+            masked,
+        )
+
+    @staticmethod
+    def _is_direct_chat(incoming_message) -> bool:
+        return str(getattr(incoming_message, "conversation_type", "")) == "1"
 
     @staticmethod
     def _first_text(*values: str) -> str:
@@ -167,9 +318,10 @@ def main() -> None:
     credential = dingtalk_stream.Credential(client_id, client_secret)
     client = dingtalk_stream.DingTalkStreamClient(credential)
     runner = AdkConversationRunner(logger)
+    binding_client = MeicanBindingClient()
     client.register_callback_handler(
         dingtalk_stream.chatbot.ChatbotMessage.TOPIC,
-        MeicanDingTalkHandler(runner, logger),
+        MeicanDingTalkHandler(runner, binding_client, logger),
     )
     logger.info("Starting DingTalk Stream adapter for ADK agent")
     client.start_forever()

@@ -63,15 +63,16 @@ MEICAN_CALENDAR_TITLE=
 ./scripts/run_meican_agent.sh
 ```
 
-首次配置美餐账号，cookie 和密码二选一；如果同时有 cookie 和密码，会优先用 cookie，cookie 失效时 fallback 到密码：
+首次配置美餐账号建议使用钉钉单聊 `/bind` 生成的一次性网页链接。密码只在绑定页提交一次，后端换取美餐 Cookie 后不会保存密码；Cookie 会使用 `MEICAN_CREDENTIAL_KEY` 加密后落到 SQLite。
+
+如果需要用命令行手动配置，可以提交 Cookie，后端会加密保存：
 
 ```bash
 curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
   -H 'Content-Type: application/json' \
   -d '{
     "accountName": "你的美餐账号",
-    "accountCookie": "remember=xxxx",
-    "accountPassword": ""
+    "accountCookie": "remember=xxxx"
   }'
 ```
 
@@ -87,20 +88,9 @@ curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
 - ADK Web: `http://localhost:8081`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
 
-## Dify 接入
-
-项目已提供 Dify Custom Tool 接入面：
-
-- Dify 接入说明：[`docs/dify-integration.md`](docs/dify-integration.md)
-- Dify OpenAPI 导入文件：[`docs/dify-openapi.yaml`](docs/dify-openapi.yaml)
-
-Dify 侧使用 `X-Meican-Account` 作为工具凭据，值填你的美餐账号名；账号密码和 Cookie 仍由 Spring Boot 后端保存在 SQLite 中。
-
-后端也支持用 cron 定时发送钉钉群机器人提醒，例如每天 10:30 提醒订餐；配置方式见 Dify 接入说明里的“钉钉定时提醒”。
-
 ## 钉钉直连 ADK
 
-如果不使用 Dify，可以用钉钉 Stream 模式直接接入 ADK Agent：
+可以用钉钉 Stream 模式直接接入 ADK Agent：
 
 ```bash
 ./scripts/setup_agent.sh
@@ -114,10 +104,14 @@ Dify 侧使用 `X-Meican-Account` 作为工具凭据，值填你的美餐账号�
 DINGTALK_STREAM_CLIENT_ID=钉钉应用 AppKey/ClientID
 DINGTALK_STREAM_CLIENT_SECRET=钉钉应用 AppSecret/ClientSecret
 MEICAN_MCP_URL=http://localhost:8080/sse
-MEICAN_ACCOUNT=你的美餐账号
+MEICAN_BACKEND_URL=http://localhost:8080
+MEICAN_BIND_PUBLIC_BASE_URL=http://localhost:8080
+MEICAN_CREDENTIAL_KEY=base64:请填随机32字节密钥
 ```
 
 钉钉侧需要创建企业内部应用，打开机器人能力，并把消息接收模式设为 Stream 模式。群机器人 webhook 只能主动发消息，不能承载这种双向对话。
+
+用户首次使用前，需要在机器人单聊里发送 `/bind`，再打开一次性网页链接完成绑定。不要在聊天消息里发送美餐密码。后端也支持用 cron 定时发送钉钉群机器人提醒，例如每天 10:30 提醒订餐。
 
 ## Docker
 

@@ -18,7 +18,7 @@ public class MeicanReminderProperties {
     private String zone = "Asia/Shanghai";
     private String account;
     private String title = "美餐订餐提醒";
-    private String text = "今天是 {date}，记得订餐。可以在 Dify 里问：今天有什么吃的 / 帮我订 XX";
+    private String text = "今天是 {date}，记得订餐。可以在钉钉机器人里问：今天有什么吃的 / 帮我订 XX";
     private boolean atAll;
     private List<String> atMobiles = new ArrayList<>();
     private boolean includeDishes;

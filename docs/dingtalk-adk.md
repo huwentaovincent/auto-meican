@@ -1,12 +1,12 @@
 # 钉钉直连 ADK
 
-如果不想通过 Dify，可以让钉钉 Stream 模式机器人直接调用现有 ADK Agent。
+钉钉 Stream 模式机器人可以直接调用现有 ADK Agent。
 
 ```mermaid
 flowchart LR
     User["钉钉用户"] --> DingTalk["钉钉 Stream 机器人"]
     DingTalk --> Adapter["meican_assistant.dingtalk_bot"]
-    Adapter --> ADK["Google ADK root_agent"]
+    Adapter --> ADK["Google ADK account-scoped agent"]
     ADK --> MCP["auto-meican MCP SSE"]
     MCP --> Meican["Meican Web/API"]
 ```
@@ -14,7 +14,7 @@ flowchart LR
 ## 前提
 
 - 先启动 Spring Boot 服务：`./scripts/run_server.sh`
-- 配好美餐账号：`MEICAN_ACCOUNT`
+- 钉钉用户首次使用时通过机器人单聊新增自己的美餐账号
 - 钉钉侧创建企业内部应用，打开机器人能力，消息接收模式选择 `Stream 模式`
 - 获取应用的 `ClientID/AppKey` 和 `ClientSecret/AppSecret`
 
@@ -28,7 +28,9 @@ flowchart LR
 DINGTALK_STREAM_CLIENT_ID=你的钉钉应用 AppKey 或 ClientID
 DINGTALK_STREAM_CLIENT_SECRET=你的钉钉应用 AppSecret 或 ClientSecret
 MEICAN_MCP_URL=http://localhost:8080/sse
-MEICAN_ACCOUNT=你的美餐账号
+MEICAN_BACKEND_URL=http://localhost:8080
+MEICAN_BIND_PUBLIC_BASE_URL=http://localhost:8080
+MEICAN_CREDENTIAL_KEY=请填写随机长字符串
 MEICAN_LLM_API_KEY=
 MEICAN_LLM_BASE_URL=
 MEICAN_LLM_MODEL=deepseek-chat
@@ -36,6 +38,10 @@ MEICAN_AGENT_TIMEZONE=Asia/Shanghai
 ```
 
 也可以继续使用现有 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，ADK agent 会自动读取。
+
+`MEICAN_BIND_PUBLIC_BASE_URL` 是用户手机能打开的后端地址；多人或跨网络使用时应配置成 HTTPS 地址。`MEICAN_CREDENTIAL_KEY` 用来加密保存美餐 Cookie，建议使用 `base64:` 加随机 32 字节密钥。
+
+`MEICAN_ACCOUNT` 只用于单用户 ADK web/本地调试；钉钉直连模式会按每个钉钉用户的绑定账号动态创建 MCP 会话。
 
 ## 启动
 
@@ -59,9 +65,23 @@ MEICAN_AGENT_TIMEZONE=Asia/Shanghai
 
 ## 账号模型
 
-当前 ADK agent 是单账号模式：所有钉钉消息都会用 `.env` 中的 `MEICAN_ACCOUNT` 访问 MCP。个人使用或单群固定账号足够。
+当前钉钉 adapter 是多用户模式：每个钉钉 sender 会绑定到自己的美餐账号。用户首次使用前，需要打开和机器人的单聊，发送：
 
-如果后续要多用户，每个钉钉 sender 绑定不同美餐账号，需要把 MCP toolset 改成按消息动态注入 `Authorization: Bearer <account>`，或者在 Spring 后端增加钉钉用户到美餐账号的映射表。
+```text
+/bind
+```
+
+机器人会返回一个一次性网页链接，用户在网页里输入美餐账号和密码。密码只用于本次登录换取美餐 Cookie，不会进入钉钉聊天记录、ADK prompt 或大模型工具参数；后端只保存加密后的 Cookie。
+
+如果用户在群聊里要求点单但还没有新增账号，机器人只会提醒用户到单聊里发送 `/bind`，不会在群聊里接收密码。
+
+也可以查看当前绑定：
+
+```text
+我的账号
+```
+
+后端会把钉钉用户和美餐账号映射保存到 `meican_user_binding` 表。
 
 ## 日期处理
 

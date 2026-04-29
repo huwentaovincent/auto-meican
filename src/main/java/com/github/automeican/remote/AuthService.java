@@ -9,6 +9,7 @@ import com.github.automeican.dao.entity.MeicanAccount;
 import com.github.automeican.dao.service.IMeicanAccountService;
 import com.github.automeican.dto.BaseRequest;
 import com.github.automeican.dto.TokenResponse;
+import com.github.automeican.service.CredentialCryptoService;
 import com.github.automeican.utils.ConvertUtil;
 import jakarta.annotation.Resource;
 import lombok.AllArgsConstructor;
@@ -51,6 +52,22 @@ public class AuthService {
     private RestTemplate restTemplate;
     @Resource
     private IMeicanAccountService meicanAccountService;
+    @Resource
+    private CredentialCryptoService credentialCryptoService;
+
+    public void invalidate(String username) {
+        TOKEN_CACHE_MANAGER.remove(username);
+    }
+
+    public void requestAuthWithPassword(MeicanAccount account, String password) throws URISyntaxException {
+        MeicanAccount loginAccount = MeicanAccount.builder()
+                .uid(account.getUid())
+                .accountName(account.getAccountName())
+                .accountPassword(password)
+                .build();
+        invalidate(account.getAccountName());
+        requestAuth(loginAccount);
+    }
 
     @SneakyThrows
     public <T extends BaseRequest> AuthInfo auth(T param) {
@@ -94,7 +111,7 @@ public class AuthService {
         headers.add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/105.0.0.0 Safari/537.36");
         RequestEntity<String> requestEntity = new RequestEntity<>(body, headers, HttpMethod.POST, new URI(url));
         ResponseEntity<TokenResponse> responseEntity = restTemplate.exchange(requestEntity, TokenResponse.class);
-        log.info("token response:[{}]", responseEntity);
+        log.info("token response status:[{}]", responseEntity.getStatusCode());
         if (responseEntity.getStatusCode().is2xxSuccessful()) {
             TokenResponse tokenResponse = Objects.requireNonNull(responseEntity.getBody(), "获取token body 异常");
             Integer expiresIn = tokenResponse.getExpires_in();
@@ -102,12 +119,16 @@ public class AuthService {
             String access_token = tokenResponse.getAccess_token();
             List<String> list = responseEntity.getHeaders().get("set-cookie");
             String remember = Objects.requireNonNull(list).stream().filter(e -> e.contains("remember")).findFirst().orElseThrow(() -> new RuntimeException("获取cookie失败"));
-            log.info("获取到cookie信息:[{}]", remember);
             remember = remember.split(";")[0];
-            meicanAccountService.updateById(MeicanAccount.builder().uid(param.getUid()).accountCookie(remember).updateDate(new Date()).build());
+            String encryptedCookie = credentialCryptoService.encrypt(remember);
+            meicanAccountService.update(Wrappers.<MeicanAccount>lambdaUpdate()
+                    .eq(MeicanAccount::getUid, param.getUid())
+                    .set(MeicanAccount::getAccountCookie, encryptedCookie)
+                    .set(MeicanAccount::getAccountPassword, null)
+                    .set(MeicanAccount::getUpdateDate, new Date()));
             TOKEN_CACHE_MANAGER.put(param.getAccountName(), new AuthInfo(access_token, remember), expire);
         } else {
-            throw new RuntimeException("请求token异常" + responseEntity);
+            throw new RuntimeException("请求token异常，status:" + responseEntity.getStatusCode());
         }
     }
 
@@ -115,8 +136,9 @@ public class AuthService {
     private void requestAuthByRemember(MeicanAccount param) throws URISyntaxException {
         String url = configProperties.getBaseUrl();
         MultiValueMap<String, String> headers = new HttpHeaders();
+        String rememberCookie = credentialCryptoService.decrypt(param.getAccountCookie());
         headers.add("Accept", "application/json, text/plain, */*");
-        headers.add("Cookie", param.getAccountCookie());
+        headers.add("Cookie", rememberCookie);
         headers.add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/105.0.0.0 Safari/537.36");
         headers.add("Referer", configProperties.getBaseUrl() + "/");
         RequestEntity<String> requestEntity = new RequestEntity<>(headers, HttpMethod.GET, new URI(url));
@@ -131,19 +153,25 @@ public class AuthService {
             }
             if (token == null) {
                 if (StringUtils.hasText(param.getAccountPassword())) {//密码验证
-                    log.warn("cookie 可能已失效,将尝试密码登陆 :[{}]", param);
+                    log.warn("cookie 可能已失效,将尝试密码登陆，account:[{}]", param.getAccountName());
                     requestAuth(param);
                     return;
                 }
                 throw new RuntimeException("未找到首页token数据");
             }
-            log.info("获取到token信息：[{}]", token);
             try {
-                TOKEN_CACHE_MANAGER.put(param.getAccountName(), new AuthInfo(token, param.getAccountCookie()), expire);
+                if (credentialCryptoService.canEncrypt() && !credentialCryptoService.isEncrypted(param.getAccountCookie())) {
+                    meicanAccountService.update(Wrappers.<MeicanAccount>lambdaUpdate()
+                            .eq(MeicanAccount::getUid, param.getUid())
+                            .set(MeicanAccount::getAccountCookie, credentialCryptoService.encrypt(rememberCookie))
+                            .set(MeicanAccount::getAccountPassword, null)
+                            .set(MeicanAccount::getUpdateDate, new Date()));
+                }
+                TOKEN_CACHE_MANAGER.put(param.getAccountName(), new AuthInfo(token, rememberCookie), expire);
             } catch (Exception e) {
                 log.error("token 解析异常", e);
                 if (StringUtils.hasText(param.getAccountPassword())) {//密码验证
-                    log.warn("token 解析异常,将尝试密码登陆 :[{}]", param);
+                    log.warn("token 解析异常,将尝试密码登陆，account:[{}]", param.getAccountName());
                     requestAuth(param);
                     return;
                 }
@@ -152,16 +180,16 @@ public class AuthService {
         } else if (responseEntity.getStatusCode().is3xxRedirection()) {
             String location = Optional.ofNullable(responseEntity.getHeaders().getLocation()).map(URI::toString).orElse("");
             if (StringUtils.hasText(param.getAccountPassword())) {//密码验证
-                log.warn("cookie 失效或未登录,首页跳转到:[{}],将尝试密码登陆 :[{}]", location, param);
+                log.warn("cookie 失效或未登录,首页跳转到:[{}],将尝试密码登陆，account:[{}]", location, param.getAccountName());
                 requestAuth(param);
                 return;
             }
             if (location.contains("/accounts/logout")) {
-                throw new RuntimeException("美餐cookie已失效，请重新配置accountCookie或accountPassword");
+                throw new RuntimeException("美餐 Cookie 已失效，请重新绑定美餐账号");
             }
             throw new RuntimeException("请求首页被重定向到:" + location);
         } else {
-            throw new RuntimeException("请求首页异常" + responseEntity);
+            throw new RuntimeException("请求首页异常，status:" + responseEntity.getStatusCode());
         }
     }
 

@@ -1,15 +1,14 @@
 package com.github.automeican.api;
 
+import com.github.automeican.common.DishRecommender;
 import com.github.automeican.common.HttpReturnEnums;
 import com.github.automeican.common.JsonResult;
-import com.github.automeican.common.DishRecommender;
 import com.github.automeican.dao.entity.MeicanAccount;
 import com.github.automeican.dao.entity.MeicanAccountDishCheck;
 import com.github.automeican.dao.service.IMeicanAccountDishCheckService;
 import com.github.automeican.dao.service.IMeicanAccountService;
 import com.github.automeican.dao.service.IMeicanBookingService;
 import com.github.automeican.remote.MeicanClient;
-import com.github.automeican.service.MeicanAccountManagerService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -33,8 +32,6 @@ class DifyRestApiTests {
     private IMeicanAccountDishCheckService meicanAccountDishCheckService;
     @Mock
     private MeicanClient meicanClient;
-    @Mock
-    private MeicanAccountManagerService meicanAccountManagerService;
     @Mock
     private DishRecommender dishRecommender;
 
@@ -100,7 +97,6 @@ class DifyRestApiTests {
                 meicanAccountService,
                 meicanAccountDishCheckService,
                 meicanClient,
-                meicanAccountManagerService,
                 dishRecommender
         );
     }

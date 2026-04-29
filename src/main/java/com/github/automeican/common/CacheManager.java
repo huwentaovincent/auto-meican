@@ -46,6 +46,11 @@ public class CacheManager<K, V> {
         return null;
     }
 
+    public V remove(K key) {
+        Node<V> node = cache.remove(key);
+        return node == null ? null : node.getData();
+    }
+
 
     @Builder
     @Data

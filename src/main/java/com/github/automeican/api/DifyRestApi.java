@@ -15,7 +15,6 @@ import com.github.automeican.dto.AiDishResult;
 import com.github.automeican.dto.DishesResponse;
 import com.github.automeican.dto.UserPreference;
 import com.github.automeican.remote.MeicanClient;
-import com.github.automeican.service.MeicanAccountManagerService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Data;
@@ -51,7 +50,6 @@ public class DifyRestApi {
     private final IMeicanAccountService meicanAccountService;
     private final IMeicanAccountDishCheckService meicanAccountDishCheckService;
     private final MeicanClient meicanClient;
-    private final MeicanAccountManagerService meicanAccountManagerService;
     private final DishRecommender dishRecommender;
 
     @Operation(summary = "查询指定日期的美餐菜品")
@@ -164,27 +162,6 @@ public class DifyRestApi {
         info.setHasPassword(StringUtils.hasText(meicanAccount.getAccountPassword()));
         info.setHasCookie(StringUtils.hasText(meicanAccount.getAccountCookie()));
         return JsonResult.get(info);
-    }
-
-    @Operation(summary = "更新当前账号密码并验证美餐登录")
-    @PutMapping("/account/password")
-    public JsonResult<Boolean> updateAccountPassword(
-            @RequestHeader(value = "X-Meican-Account", required = false) String accountHeader,
-            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestBody DifyPasswordRequest request) {
-        String account = resolveAccount(accountHeader, authorization);
-        if (request == null || !StringUtils.hasText(request.getPassword())) {
-            return JsonResult.get(HttpReturnEnums.ParaError, false, "缺少 password");
-        }
-        try {
-            meicanAccountManagerService.saveAndAuth(MeicanAccount.builder()
-                    .accountName(account)
-                    .accountPassword(request.getPassword())
-                    .build());
-            return JsonResult.get(true);
-        } catch (Exception e) {
-            return JsonResult.get(HttpReturnEnums.SystemError, false, e.getMessage());
-        }
     }
 
     @Operation(summary = "获取自动点餐配置")
@@ -319,11 +296,6 @@ public class DifyRestApi {
     @Data
     public static class DifyDateRequest {
         private String date;
-    }
-
-    @Data
-    public static class DifyPasswordRequest {
-        private String password;
     }
 
     @Data

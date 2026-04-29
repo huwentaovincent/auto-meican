@@ -99,7 +99,7 @@ paths:
     get:
       operationId: getAccount
       summary: 获取当前账号信息
-      description: 返回账号名，以及是否已配置密码或 Cookie；不会返回密码和 Cookie 明文。
+      description: 返回账号名，以及是否已配置 Cookie；不会返回密码和 Cookie 明文。
       responses:
         "200":
           description: 当前账号信息
@@ -107,25 +107,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AccountInfoResult"
-
-  /api/dify/account/password:
-    put:
-      operationId: updateAccountPassword
-      summary: 更新当前账号密码
-      description: 更新当前美餐账号密码，并立即验证登录。只在用户明确要求更新密码时调用。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PasswordRequest"
-      responses:
-        "200":
-          description: 是否更新成功
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BooleanResult"
 
   /api/dify/auto-eat-config:
     get:
@@ -274,15 +255,6 @@ components:
           type: string
           description: 日期，格式 yyyy-MM-dd；为空时默认今天。
           example: "2026-04-29"
-
-    PasswordRequest:
-      type: object
-      properties:
-        password:
-          type: string
-          description: 当前美餐账号的新密码。
-      required:
-        - password
 
     AutoEatConfigRequest:
       type: object

@@ -62,7 +62,7 @@ public class MealReminderJob {
         if (dishes.size() > maxDishes) {
             builder.append("- 还有 ")
                     .append(dishes.size() - maxDishes)
-                    .append(" 个菜品，可在 Dify 中继续查看\n");
+                    .append(" 个菜品，可在钉钉机器人中继续查看\n");
         }
         return builder.toString();
     }

@@ -62,16 +62,14 @@ public abstract class AbstractMeicanExecutor<T extends BaseRequest, D> implement
         HttpMethod httpMethod = getHttpMethod();
         String body = prepareBodyParam(param);
         RequestEntity<String> requestEntity = new RequestEntity<>(body, headers, httpMethod, new URI(url));
-        log.info("========================================");
-        log.info("request meican api:[{}]", requestEntity);
+        log.info("request meican api method:[{}], path:[{}]", httpMethod, getPath());
         try {
             ResponseEntity<String> responseEntity = restTemplate.exchange(requestEntity, String.class);
-            log.info("response meican api:[{}]", responseEntity);
-            log.info("========================================");
+            log.info("response meican api status:[{}], path:[{}]", responseEntity.getStatusCode(), getPath());
             if (responseEntity.getStatusCode().is2xxSuccessful()) {
                 return parseResult(responseEntity.getBody());
             } else {
-                throw new RuntimeException("error:" + responseEntity);
+                throw new RuntimeException("error status:" + responseEntity.getStatusCode());
             }
         } catch (RuntimeException e) {
             throw new RuntimeException("请求美餐api异常:" + e.getMessage());

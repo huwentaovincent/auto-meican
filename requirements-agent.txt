@@ -2,3 +2,4 @@ google-adk==1.23.0
 litellm==1.81.3
 python-dotenv>=1.2.1
 dingtalk-stream>=0.24.3
+requests>=2.31.0

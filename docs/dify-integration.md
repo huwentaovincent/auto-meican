@@ -23,15 +23,16 @@ flowchart LR
 ./scripts/run_server.sh
 ```
 
-首次使用前仍然需要配置美餐账号：
+首次使用前仍然需要配置美餐账号。推荐通过钉钉单聊 `/bind` 获取一次性绑定网页链接；密码只在绑定页提交一次，后端换取美餐 Cookie 后不会保存密码。
+
+如果需要命令行配置，可以只提交 Cookie，后端会加密保存：
 
 ```bash
 curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
   -H 'Content-Type: application/json' \
   -d '{
     "accountName": "你的美餐账号",
-    "accountCookie": "remember=xxxx",
-    "accountPassword": ""
+    "accountCookie": "remember=xxxx"
   }'
 ```
 
@@ -62,7 +63,6 @@ curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
 - 查询最近点餐历史
 - 查看账号配置状态
 - 查看或更新自动点餐配置
-- 更新美餐账号密码
 - 根据偏好推荐菜品
 
 交互规则：
@@ -72,8 +72,7 @@ curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
 4. 用户说“取消今天/明天的预订”时，调用 cancelOrder。
 5. 用户说“我最近吃了什么”时，调用 recentOrders，days 默认 7。
 6. 用户说“不要再点 XX 了”时，先调用 getAutoEatConfig，再调用 updateAutoEatConfig 合并黑名单。
-7. 只有用户明确要求更新密码时，才调用 updateAccountPassword。
-8. 工具返回 code 不是 200 时，向用户解释失败原因，不要假装成功。
+7. 工具返回 code 不是 200 时，向用户解释失败原因，不要假装成功。
 
 回复要求：
 - 用简洁中文回复。
@@ -91,7 +90,6 @@ curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
 | `cancelOrder` | POST | `/api/dify/orders/cancel` | 取消预订 |
 | `recentOrders` | GET | `/api/dify/orders/recent` | 查询近期记录 |
 | `getAccount` | GET | `/api/dify/account` | 查看账号配置状态 |
-| `updateAccountPassword` | PUT | `/api/dify/account/password` | 更新账号密码 |
 | `getAutoEatConfig` | GET | `/api/dify/auto-eat-config` | 查看自动点餐配置 |
 | `updateAutoEatConfig` | PUT | `/api/dify/auto-eat-config` | 更新自动点餐配置 |
 | `recommendDish` | GET | `/api/dify/recommendation` | 后端推荐菜品 |
@@ -116,8 +114,9 @@ curl -X POST 'http://localhost:8080/api/dify/orders' \
 
 ## 注意事项
 
-- Dify 工具只传账号名，账号密码和 Cookie 仍保存在 `auto-meican` 的 SQLite 中。
-- `getAccount` 不返回密码或 Cookie 明文，只返回是否已配置。
+- Dify 工具只传账号名，不接收账号密码。
+- `auto-meican` 只保存加密后的美餐 Cookie，不长期保存美餐密码。
+- `getAccount` 不返回 Cookie 明文，只返回是否已配置。
 - 定时点餐仍由 Spring Quartz 执行；不需要在 Dify 里重复建定时任务。
 - 如果需要把定时调度迁到 Dify，建议后续再增加专门的 job endpoint，而不是让 Dify 直接操作数据库。
 

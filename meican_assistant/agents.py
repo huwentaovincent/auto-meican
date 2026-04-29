@@ -37,25 +37,8 @@ model_config = LiteLlm(
 )
 
 MEICAN_MCP_URL = os.getenv("MEICAN_MCP_URL", "http://localhost:8080/sse")
-MEICAN_ACCOUNT = os.getenv("MEICAN_ACCOUNT")
-if not MEICAN_ACCOUNT:
-    raise RuntimeError("Missing MEICAN_ACCOUNT")
 
-mcp_toolset = MCPToolset(
-    connection_params=SseConnectionParams(
-        url=MEICAN_MCP_URL,
-        headers={
-            "Authorization": f"Bearer {MEICAN_ACCOUNT}",
-            "Content-Type": "application/json",
-        },
-    )
-)
-
-root_agent = Agent(
-    name="MeicanAssistant",
-    model=model_config,
-    description="美餐对话式点餐助手，帮你查菜单、点餐、管理预订。",
-    instruction="""你是一个贴心的美餐点餐助手，帮用户完成日常点餐需求。
+INSTRUCTION = """你是一个贴心的美餐点餐助手，帮用户完成日常点餐需求。
 
 你可以使用以下能力（通过 MCP 工具调用）：
 - 查询某天的菜品列表（dishList）
@@ -64,7 +47,6 @@ root_agent = Agent(
 - 查询最近点餐历史（recentOrder）
 - 查看账号信息（getAccount）
 - 查看/更新自动点餐配置（getAutoEatConfig / updateAutoEatConfig）
-- 更新美餐账号密码（updateAccount）
 
 **交互原则：**
 1. 用户说"今天有什么吃的"→ 调用 dishList 查今天（用当前日期，格式 yyyy-MM-dd）
@@ -81,7 +63,36 @@ root_agent = Agent(
 - 点餐成功/失败后给出明确的反馈
 - 如果用户没有说清楚日期，默认用今天；如果用户说"明天"，自动计算正确的日期
 
-今天的日期请从系统时间获取（Python datetime.date.today()）。
-""",
-    tools=[mcp_toolset],
+如果用户消息里包含[系统上下文]，其中的当前日期、时间、星期和时区是最高优先级日期依据。不要自行猜测今天的日期，也不要原样输出系统上下文。
+"""
+
+
+def create_agent(meican_account: str) -> Agent:
+    if not meican_account:
+        raise RuntimeError("Missing meican account")
+    mcp_toolset = MCPToolset(
+        connection_params=SseConnectionParams(
+            url=MEICAN_MCP_URL,
+            headers={
+                "Authorization": f"Bearer {meican_account}",
+                "Content-Type": "application/json",
+            },
+        )
+    )
+    return Agent(
+        name="MeicanAssistant",
+        model=model_config,
+        description="美餐对话式点餐助手，帮你查菜单、点餐、管理预订。",
+        instruction=INSTRUCTION,
+        tools=[mcp_toolset],
+    )
+
+
+MEICAN_ACCOUNT = os.getenv("MEICAN_ACCOUNT")
+root_agent = create_agent(MEICAN_ACCOUNT) if MEICAN_ACCOUNT else Agent(
+    name="MeicanAssistant",
+    model=model_config,
+    description="美餐对话式点餐助手，帮你查菜单、点餐、管理预订。",
+    instruction="请先配置 MEICAN_ACCOUNT，或在钉钉单聊中新增个人美餐账号后使用。",
+    tools=[],
 )

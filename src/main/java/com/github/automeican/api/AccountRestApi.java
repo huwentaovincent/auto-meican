@@ -51,6 +51,9 @@ public class AccountRestApi {
     @Operation(summary = "修改美餐账号")
     @PutMapping("/api/meicanAccount/updateAccount")
     public JsonResult<Boolean> updateAccount(@RequestBody MeicanAccount account){
+        if (account.getAccountPassword() != null || account.getAccountCookie() != null) {
+            return JsonResult.get(meicanAccountManagerService.saveAndAuth(account));
+        }
         return JsonResult.get(meicanAccountService.updateById(account));
     }
 
