@@ -4,6 +4,7 @@ Langfuse tracing setup for the Google ADK assistant.
 The module is intentionally optional at import time: local development should
 continue to work before the agent virtualenv is refreshed with Langfuse deps.
 """
+import atexit
 import logging
 import os
 from contextlib import contextmanager, nullcontext
@@ -15,7 +16,25 @@ _initialized = False
 _langfuse_client = None
 
 
+def _clean_env_value(name: str) -> None:
+    value = os.getenv(name)
+    if value is None:
+        return
+    os.environ[name] = value.strip().strip('"').strip("'")
+
+
+def _normalize_langfuse_env() -> None:
+    for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "LANGFUSE_HOST"):
+        _clean_env_value(name)
+
+    if os.getenv("LANGFUSE_HOST") and not os.getenv("LANGFUSE_BASE_URL"):
+        os.environ["LANGFUSE_BASE_URL"] = os.environ["LANGFUSE_HOST"]
+    elif os.getenv("LANGFUSE_BASE_URL") and not os.getenv("LANGFUSE_HOST"):
+        os.environ["LANGFUSE_HOST"] = os.environ["LANGFUSE_BASE_URL"]
+
+
 def is_langfuse_configured() -> bool:
+    _normalize_langfuse_env()
     return bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
 
 
@@ -39,6 +58,7 @@ def setup_langfuse() -> None:
     try:
         _langfuse_client = get_client()
         GoogleADKInstrumentor().instrument()
+        atexit.register(flush_langfuse)
         logger.info("Langfuse tracing initialized")
     except Exception:
         logger.exception("Failed to initialize Langfuse tracing")
@@ -74,10 +94,14 @@ def langfuse_observation(
             session_id=session_id,
             metadata=metadata or {},
             tags=tags or [],
+            trace_name=name,
         ):
             yield observation
 
 
 def flush_langfuse() -> None:
     if _langfuse_client is not None:
-        _langfuse_client.flush()
+        try:
+            _langfuse_client.flush()
+        except Exception:
+            logger.exception("Failed to flush Langfuse traces")

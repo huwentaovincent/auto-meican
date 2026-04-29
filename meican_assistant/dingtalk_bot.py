@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-from .observability import langfuse_observation, setup_langfuse
+from .observability import flush_langfuse, langfuse_observation, setup_langfuse
 
 setup_langfuse()
 
@@ -37,6 +37,7 @@ APP_NAME = "auto_meican_dingtalk"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 MESSAGE_DEDUPE_TTL_SECONDS = 5 * 60
 SUCCESS_CODE = 200
+DEFAULT_GROUP_CONVERSATION_ID_FILE = "data/dingtalk_group_conversation_id"
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
@@ -75,29 +76,32 @@ class AdkConversationRunner:
             message = Content(role="user", parts=[Part(text=self._with_runtime_context(text))])
             final_text = ""
             runner = self._runner_for_account(meican_account)
-            with langfuse_observation(
-                "dingtalk-adk-turn",
-                user_id=user_id,
-                session_id=session_id,
-                input_data={"message": text},
-                metadata={
-                    "app_name": APP_NAME,
-                    "channel": "dingtalk",
-                    "meican_account_hash": self._stable_hash(meican_account),
-                },
-                tags=["auto-meican", "google-adk", "dingtalk"],
-            ) as observation:
-                async for event in runner.run_async(
+            try:
+                with langfuse_observation(
+                    "dingtalk-adk-turn",
                     user_id=user_id,
                     session_id=session_id,
-                    new_message=message,
-                ):
-                    if event.is_final_response() and event.content and event.content.parts:
-                        final_text = "".join(part.text or "" for part in event.content.parts).strip()
-                answer = final_text or "我这边没有拿到有效回复。"
-                if observation is not None:
-                    observation.update(output=answer)
-                return answer
+                    input_data={"message": text},
+                    metadata={
+                        "app_name": APP_NAME,
+                        "channel": "dingtalk",
+                        "meican_account_hash": self._stable_hash(meican_account),
+                    },
+                    tags=["auto-meican", "google-adk", "dingtalk"],
+                ) as observation:
+                    async for event in runner.run_async(
+                        user_id=user_id,
+                        session_id=session_id,
+                        new_message=message,
+                    ):
+                        if event.is_final_response() and event.content and event.content.parts:
+                            final_text = "".join(part.text or "" for part in event.content.parts).strip()
+                    answer = final_text or "我这边没有拿到有效回复。"
+                    if observation is not None:
+                        observation.update(output=answer)
+                    return answer
+            finally:
+                flush_langfuse()
 
     def _with_runtime_context(self, text: str) -> str:
         timezone = os.getenv("MEICAN_AGENT_TIMEZONE", DEFAULT_TIMEZONE)
@@ -275,6 +279,8 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
         )
         conversation_id = self._first_text(getattr(incoming_message, "conversation_id", None), "conversation")
         direct_chat = self._is_direct_chat(incoming_message)
+        if not direct_chat:
+            self._remember_group_conversation(conversation_id)
         self.logger.info("DingTalk message from %s in %s: %s", user_id, conversation_id, self._masked_text(text))
 
         if self._looks_like_bind_intent(text):
@@ -371,6 +377,21 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
     @staticmethod
     def _is_direct_chat(incoming_message) -> bool:
         return str(getattr(incoming_message, "conversation_type", "")) == "1"
+
+    def _remember_group_conversation(self, conversation_id: str) -> None:
+        if not conversation_id or conversation_id == "conversation":
+            return
+        path = Path(os.getenv("DINGTALK_GROUP_CONVERSATION_ID_FILE", DEFAULT_GROUP_CONVERSATION_ID_FILE))
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[1] / path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.read_text().strip() == conversation_id:
+                return
+            path.write_text(conversation_id + "\n")
+            self.logger.info("Recorded DingTalk group conversation id to %s", path)
+        except Exception:
+            self.logger.exception("Failed to record DingTalk group conversation id")
 
     def _is_duplicate_message(self, incoming_message) -> bool:
         message_id = getattr(incoming_message, "message_id", None)

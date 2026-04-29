@@ -8,6 +8,9 @@ if [ ! -f ".env" ]; then
   exit 1
 fi
 
+# shellcheck disable=SC1091
+. scripts/load_env.sh
+
 if [ ! -x ".venv-agent/bin/adk" ]; then
   echo "Missing ADK virtualenv. Run: ./scripts/setup_agent.sh" >&2
   exit 1
