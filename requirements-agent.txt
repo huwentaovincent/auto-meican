@@ -1,5 +1,7 @@
 google-adk==1.23.0
 litellm==1.81.3
+langfuse>=3.0.0
+openinference-instrumentation-google-adk>=0.1.0
 python-dotenv>=1.2.1
 dingtalk-stream>=0.24.3
 requests>=2.31.0

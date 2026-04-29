@@ -46,6 +46,9 @@ MEICAN_MCP_URL=http://localhost:8080/sse
 ADK_PORT=8081
 MEICAN_DEFAULT_DATE_OFFSET_DAYS=0
 MEICAN_CALENDAR_TITLE=
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
 ## 本地启动
@@ -55,6 +58,8 @@ MEICAN_CALENDAR_TITLE=
 ```bash
 ./scripts/setup_agent.sh
 ```
+
+如果配置了 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`，ADK agent 会在启动时自动启用 Langfuse tracing。钉钉直连模式会把每轮请求记录为 `dingtalk-adk-turn`，并附带 DingTalk user、ADK session、渠道和美餐账号哈希，避免把原始美餐账号写入 trace metadata。
 
 分别启动 Spring Boot MCP 服务和 ADK Agent：
 

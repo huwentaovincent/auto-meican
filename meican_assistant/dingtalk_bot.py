@@ -5,11 +5,13 @@ This module receives DingTalk chatbot messages, sends the text to the existing
 ADK root_agent, and replies with the final agent answer.
 """
 import asyncio
+import hashlib
 import logging
 import os
 import re
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from typing import Dict, Optional
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
@@ -17,6 +19,10 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+from .observability import langfuse_observation, setup_langfuse
+
+setup_langfuse()
 
 import dingtalk_stream
 import requests
@@ -29,7 +35,15 @@ from .agents import create_agent
 
 APP_NAME = "auto_meican_dingtalk"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+MESSAGE_DEDUPE_TTL_SECONDS = 5 * 60
 SUCCESS_CODE = 200
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
 
 
 def setup_logger() -> logging.Logger:
@@ -48,22 +62,42 @@ class AdkConversationRunner:
         self.session_service = InMemorySessionService()
         self.runners: Dict[str, Runner] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
+        self._session_last_used: Dict[str, float] = {}
+        self.max_session_events = _env_int("MEICAN_ADK_MAX_SESSION_EVENTS", 40, minimum=4)
+        self.session_idle_ttl_seconds = _env_int("MEICAN_ADK_SESSION_IDLE_SECONDS", 2 * 60 * 60, minimum=60)
 
     async def ask(self, user_id: str, session_id: str, text: str, meican_account: str) -> str:
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
+            session_key = self._session_key(user_id, session_id)
+            await self._cleanup_idle_sessions(exclude_key=session_key)
             await self._ensure_session(user_id, session_id)
             message = Content(role="user", parts=[Part(text=self._with_runtime_context(text))])
             final_text = ""
             runner = self._runner_for_account(meican_account)
-            async for event in runner.run_async(
+            with langfuse_observation(
+                "dingtalk-adk-turn",
                 user_id=user_id,
                 session_id=session_id,
-                new_message=message,
-            ):
-                if event.is_final_response() and event.content and event.content.parts:
-                    final_text = "".join(part.text or "" for part in event.content.parts).strip()
-            return final_text or "我这边没有拿到有效回复。"
+                input_data={"message": text},
+                metadata={
+                    "app_name": APP_NAME,
+                    "channel": "dingtalk",
+                    "meican_account_hash": self._stable_hash(meican_account),
+                },
+                tags=["auto-meican", "google-adk", "dingtalk"],
+            ) as observation:
+                async for event in runner.run_async(
+                    user_id=user_id,
+                    session_id=session_id,
+                    new_message=message,
+                ):
+                    if event.is_final_response() and event.content and event.content.parts:
+                        final_text = "".join(part.text or "" for part in event.content.parts).strip()
+                answer = final_text or "我这边没有拿到有效回复。"
+                if observation is not None:
+                    observation.update(output=answer)
+                return answer
 
     def _with_runtime_context(self, text: str) -> str:
         timezone = os.getenv("MEICAN_AGENT_TIMEZONE", DEFAULT_TIMEZONE)
@@ -96,14 +130,23 @@ class AdkConversationRunner:
         return runner
 
     async def _ensure_session(self, user_id: str, session_id: str) -> None:
+        session_key = self._session_key(user_id, session_id)
         try:
             session = await self.session_service.get_session(
                 app_name=APP_NAME,
                 user_id=user_id,
                 session_id=session_id,
             )
-            if session is not None:
+            if session is not None and len(getattr(session, "events", [])) < self.max_session_events:
+                self._session_last_used[session_key] = monotonic()
                 return
+            if session is not None:
+                await self.session_service.delete_session(
+                    app_name=APP_NAME,
+                    user_id=user_id,
+                    session_id=session_id,
+                )
+                self.logger.info("Reset ADK session after %s events: %s", len(session.events), session_id)
         except Exception:
             self.logger.debug("Session does not exist yet: %s/%s", user_id, session_id)
         await self.session_service.create_session(
@@ -111,6 +154,35 @@ class AdkConversationRunner:
             user_id=user_id,
             session_id=session_id,
         )
+        self._session_last_used[session_key] = monotonic()
+
+    async def _cleanup_idle_sessions(self, exclude_key: Optional[str] = None) -> None:
+        now = monotonic()
+        expired_keys = [
+            key
+            for key, last_used in self._session_last_used.items()
+            if key != exclude_key and now - last_used > self.session_idle_ttl_seconds
+        ]
+        for key in expired_keys:
+            user_id, session_id = key.split(":", 1)
+            session_lock = self._locks.get(session_id)
+            if session_lock is not None and session_lock.locked():
+                continue
+            await self.session_service.delete_session(
+                app_name=APP_NAME,
+                user_id=user_id,
+                session_id=session_id,
+            )
+            self._session_last_used.pop(key, None)
+            self._locks.pop(session_id, None)
+
+    @staticmethod
+    def _session_key(user_id: str, session_id: str) -> str:
+        return f"{user_id}:{session_id}"
+
+    @staticmethod
+    def _stable_hash(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 
 class MeicanBindingClient:
@@ -180,9 +252,14 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
         self.conversation_runner = conversation_runner
         self.binding_client = binding_client
         self.logger = logger
+        self._seen_message_ids: Dict[str, float] = {}
 
     async def process(self, callback: dingtalk_stream.CallbackMessage):
         incoming_message = dingtalk_stream.ChatbotMessage.from_dict(callback.data)
+        if self._is_duplicate_message(incoming_message):
+            self.logger.info("Duplicate DingTalk message ignored: %s", getattr(incoming_message, "message_id", ""))
+            return AckMessage.STATUS_OK, "OK"
+
         text = self._extract_text(incoming_message)
         if not text:
             self.reply_text("我目前只能处理文本消息。", incoming_message)
@@ -209,7 +286,7 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
                 message = "请打开这个一次性链接完成美餐账号绑定：\n" + binding_url
                 if expires_at:
                     message += f"\n\n链接有效期至：{expires_at}"
-                message += "\n\n不要在聊天里发送美餐密码。"
+                message += "\n\n请先连接 walle-office Wi-Fi 后再打开链接。不要在聊天里发送美餐密码。"
                 self.reply_text(message, incoming_message)
             except Exception as exc:
                 self.logger.exception("Create Meican binding link failed")
@@ -294,6 +371,23 @@ class MeicanDingTalkHandler(dingtalk_stream.ChatbotHandler):
     @staticmethod
     def _is_direct_chat(incoming_message) -> bool:
         return str(getattr(incoming_message, "conversation_type", "")) == "1"
+
+    def _is_duplicate_message(self, incoming_message) -> bool:
+        message_id = getattr(incoming_message, "message_id", None)
+        if not message_id:
+            return False
+        now = monotonic()
+        if len(self._seen_message_ids) > 1000:
+            self._seen_message_ids = {
+                key: seen_at
+                for key, seen_at in self._seen_message_ids.items()
+                if now - seen_at <= MESSAGE_DEDUPE_TTL_SECONDS
+            }
+        key = "%s:%s" % (getattr(incoming_message, "conversation_id", ""), message_id)
+        if key in self._seen_message_ids:
+            return True
+        self._seen_message_ids[key] = now
+        return False
 
     @staticmethod
     def _first_text(*values: str) -> str:

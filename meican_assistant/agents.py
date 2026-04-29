@@ -10,6 +10,10 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
+from .observability import setup_langfuse
+
+setup_langfuse()
+
 from google.adk.agents.llm_agent import Agent
 from google.adk.models import LiteLlm
 from google.adk.tools.mcp_tool.mcp_toolset import MCPToolset, SseConnectionParams

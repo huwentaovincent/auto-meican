@@ -27,23 +27,32 @@ public class MeicanBindingSessionService {
         this.ttl = Duration.ofMinutes(Math.max(1, tokenTtlMinutes));
     }
 
-    public BindingSession createDingTalkSession(String externalUserId) {
+    public synchronized BindingSession createDingTalkSession(String externalUserId) {
         if (!StringUtils.hasText(externalUserId)) {
             throw new IllegalArgumentException("缺少 externalUserId");
         }
         cleanupExpired();
+        String normalizedUserId = externalUserId.trim();
+        Optional<BindingSession> existing = sessions.values().stream()
+                .filter(session -> PLATFORM_DINGTALK.equals(session.getPlatform()))
+                .filter(session -> normalizedUserId.equals(session.getExternalUserId()))
+                .filter(session -> !session.isExpired())
+                .findFirst();
+        if (existing.isPresent()) {
+            return existing.get();
+        }
         String token = newToken();
         BindingSession session = new BindingSession(
                 token,
                 PLATFORM_DINGTALK,
-                externalUserId.trim(),
+                normalizedUserId,
                 Instant.now().plus(ttl)
         );
         sessions.put(token, session);
         return session;
     }
 
-    public Optional<BindingSession> findValid(String token) {
+    public synchronized Optional<BindingSession> findValid(String token) {
         if (!StringUtils.hasText(token)) {
             return Optional.empty();
         }
@@ -55,7 +64,18 @@ public class MeicanBindingSessionService {
         return Optional.of(session);
     }
 
-    public void consume(String token) {
+    public synchronized Optional<BindingSession> consumeValid(String token) {
+        if (!StringUtils.hasText(token)) {
+            return Optional.empty();
+        }
+        BindingSession session = sessions.remove(token);
+        if (session == null || session.isExpired()) {
+            return Optional.empty();
+        }
+        return Optional.of(session);
+    }
+
+    public synchronized void consume(String token) {
         if (StringUtils.hasText(token)) {
             sessions.remove(token);
         }

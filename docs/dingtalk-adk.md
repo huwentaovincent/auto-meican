@@ -35,9 +35,14 @@ MEICAN_LLM_API_KEY=
 MEICAN_LLM_BASE_URL=
 MEICAN_LLM_MODEL=deepseek-chat
 MEICAN_AGENT_TIMEZONE=Asia/Shanghai
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
 也可以继续使用现有 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，ADK agent 会自动读取。
+
+配置 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` 后，钉钉 adapter 会自动启用 Langfuse tracing。每轮 ADK 调用会写入 `dingtalk-adk-turn` trace，并通过 OpenTelemetry 捕获 ADK 的模型调用和工具调用。
 
 `MEICAN_BIND_PUBLIC_BASE_URL` 是用户手机能打开的后端地址；多人或跨网络使用时应配置成 HTTPS 地址。`MEICAN_CREDENTIAL_KEY` 用来加密保存美餐 Cookie，建议使用 `base64:` 加随机 32 字节密钥。
 
