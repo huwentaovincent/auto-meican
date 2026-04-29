@@ -8,7 +8,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.ResponseBody;
 
 /**
  * @ClassName ExceptionHandler
@@ -20,6 +19,15 @@ import org.springframework.web.bind.annotation.ResponseBody;
 @Slf4j
 @ControllerAdvice
 public class ApiExceptionHandler {
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<JsonResult> handle(IllegalArgumentException e) {
+        log.warn("参数异常", e);
+        JsonResult result = JsonResult.get(HttpReturnEnums.ParaError, null, e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(result);
+    }
 
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<JsonResult> handle(RuntimeException e) {

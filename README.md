@@ -87,6 +87,38 @@ curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
 - ADK Web: `http://localhost:8081`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
 
+## Dify 接入
+
+项目已提供 Dify Custom Tool 接入面：
+
+- Dify 接入说明：[`docs/dify-integration.md`](docs/dify-integration.md)
+- Dify OpenAPI 导入文件：[`docs/dify-openapi.yaml`](docs/dify-openapi.yaml)
+
+Dify 侧使用 `X-Meican-Account` 作为工具凭据，值填你的美餐账号名；账号密码和 Cookie 仍由 Spring Boot 后端保存在 SQLite 中。
+
+后端也支持用 cron 定时发送钉钉群机器人提醒，例如每天 10:30 提醒订餐；配置方式见 Dify 接入说明里的“钉钉定时提醒”。
+
+## 钉钉直连 ADK
+
+如果不使用 Dify，可以用钉钉 Stream 模式直接接入 ADK Agent：
+
+```bash
+./scripts/setup_agent.sh
+./scripts/run_server.sh
+./scripts/run_dingtalk_agent.sh
+```
+
+需要在 `.env` 配置：
+
+```properties
+DINGTALK_STREAM_CLIENT_ID=钉钉应用 AppKey/ClientID
+DINGTALK_STREAM_CLIENT_SECRET=钉钉应用 AppSecret/ClientSecret
+MEICAN_MCP_URL=http://localhost:8080/sse
+MEICAN_ACCOUNT=你的美餐账号
+```
+
+钉钉侧需要创建企业内部应用，打开机器人能力，并把消息接收模式设为 Stream 模式。群机器人 webhook 只能主动发消息，不能承载这种双向对话。
+
 ## Docker
 
 Docker 只打包 Spring Boot 后端；ADK agent 用本地 bash/venv 跑，避免每次构建下载大量 Python 依赖。
