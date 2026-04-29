@@ -54,7 +54,7 @@ public class MeicanClient {
         if (CollectionUtils.isEmpty(calendars)) {
             throw new RuntimeException("未找到点餐日历");
         }
-        CalendarItemsResponse calendar = calendars.stream().filter(e -> "欣和企业午餐".equals(e.getTitle())).findFirst()
+        CalendarItemsResponse calendar = selectCalendar(calendars)
                 .orElseThrow(() -> new RuntimeException("未找到可用点餐日历"));
         if (!OPEN_STATUS.equals(calendar.getStatus())) {
             log.warn("点餐日历可能不可用：" + calendar.getTitle());
@@ -90,7 +90,8 @@ public class MeicanClient {
             account = meicanConfigProperties.getSysAccount();
         }
         if (!StringUtils.hasText(date)) {
-            date = LocalDate.now().plusDays(1).toString();
+            int offsetDays = Optional.ofNullable(meicanConfigProperties.getDefaultDateOffsetDays()).orElse(1);
+            date = LocalDate.now().plusDays(offsetDays).toString();
         }
         final String key = "dish:" + account + date;
         final List<DishesResponse> data = DISH_CACHE_MANAGER.get(key);
@@ -99,8 +100,7 @@ public class MeicanClient {
         }
         try {
             List<CalendarItemsResponse> calendars = getCalendar(account, date);
-            CalendarItemsResponse calendar = calendars.stream().filter(e -> "欣和企业午餐".equals(e.getTitle())).findFirst()
-                    .orElse(null);
+            CalendarItemsResponse calendar = selectCalendar(calendars).orElse(null);
             if (calendar != null) {
                 List<DishesResponse> dishes = getDishes(account, calendar);
                 DISH_CACHE_MANAGER.put(key, dishes, new Date(System.currentTimeMillis() + (6 * 60 * 60 * 1000L)));
@@ -151,6 +151,28 @@ public class MeicanClient {
         param.setBeginDate(date);
         param.setEndDate(date);
         return calendarItemsExecutor.execute(param);
+    }
+
+    private Optional<CalendarItemsResponse> selectCalendar(List<CalendarItemsResponse> calendars) {
+        if (CollectionUtils.isEmpty(calendars)) {
+            return Optional.empty();
+        }
+        String calendarTitle = meicanConfigProperties.getCalendarTitle();
+        if (StringUtils.hasText(calendarTitle)) {
+            Optional<CalendarItemsResponse> configuredCalendar = calendars.stream()
+                    .filter(e -> calendarTitle.equals(e.getTitle()))
+                    .findFirst();
+            if (configuredCalendar.isPresent()) {
+                return configuredCalendar;
+            }
+            log.warn("未找到配置的点餐日历：[{}]", calendarTitle);
+        }
+        return calendars.stream()
+                .filter(e -> OPEN_STATUS.equals(e.getStatus()) && e.getTitle() != null && e.getTitle().contains("午餐"))
+                .findFirst()
+                .or(() -> calendars.stream().filter(e -> OPEN_STATUS.equals(e.getStatus())).findFirst())
+                .or(() -> calendars.stream().filter(e -> e.getTitle() != null && e.getTitle().contains("午餐")).findFirst())
+                .or(() -> calendars.stream().findFirst());
     }
 
 }

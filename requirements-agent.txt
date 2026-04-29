@@ -1,0 +1,3 @@
+google-adk==1.23.0
+litellm==1.81.3
+python-dotenv>=1.2.1

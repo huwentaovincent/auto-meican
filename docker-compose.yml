@@ -1,0 +1,12 @@
+services:
+  auto-meican:
+    build: .
+    env_file:
+      - .env
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      SERVER_PORT: 8080
+      MEICAN_DB_PATH: /app/data/meican.db

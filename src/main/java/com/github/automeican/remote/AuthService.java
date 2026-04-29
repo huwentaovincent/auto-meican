@@ -118,7 +118,8 @@ public class AuthService {
         headers.add("Accept", "application/json, text/plain, */*");
         headers.add("Cookie", param.getAccountCookie());
         headers.add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/105.0.0.0 Safari/537.36");
-        RequestEntity<String> requestEntity = new RequestEntity<>(headers, HttpMethod.POST, new URI(url));
+        headers.add("Referer", configProperties.getBaseUrl() + "/");
+        RequestEntity<String> requestEntity = new RequestEntity<>(headers, HttpMethod.GET, new URI(url));
         ResponseEntity<String> responseEntity = restTemplate.exchange(requestEntity, String.class);
         if (responseEntity.getStatusCode().is2xxSuccessful()) {
             String indexHtml = Objects.requireNonNull(responseEntity.getBody(), "获取index body 异常");
@@ -126,7 +127,7 @@ public class AuthService {
             Matcher m = TOKEN_PATTERN_V2.matcher(indexHtml);
             String token = null;
             while (m.find()) {
-                token = m.group();
+                token = m.group(1);
             }
             if (token == null) {
                 if (StringUtils.hasText(param.getAccountPassword())) {//密码验证
@@ -138,7 +139,6 @@ public class AuthService {
             }
             log.info("获取到token信息：[{}]", token);
             try {
-                token = token.replaceAll("accessToken:\\s*\"(?<segment>.*)\"", "${segment}");
                 TOKEN_CACHE_MANAGER.put(param.getAccountName(), new AuthInfo(token, param.getAccountCookie()), expire);
             } catch (Exception e) {
                 log.error("token 解析异常", e);
@@ -149,6 +149,17 @@ public class AuthService {
                 }
                 throw new RuntimeException("token 解析异常", e);
             }
+        } else if (responseEntity.getStatusCode().is3xxRedirection()) {
+            String location = Optional.ofNullable(responseEntity.getHeaders().getLocation()).map(URI::toString).orElse("");
+            if (StringUtils.hasText(param.getAccountPassword())) {//密码验证
+                log.warn("cookie 失效或未登录,首页跳转到:[{}],将尝试密码登陆 :[{}]", location, param);
+                requestAuth(param);
+                return;
+            }
+            if (location.contains("/accounts/logout")) {
+                throw new RuntimeException("美餐cookie已失效，请重新配置accountCookie或accountPassword");
+            }
+            throw new RuntimeException("请求首页被重定向到:" + location);
         } else {
             throw new RuntimeException("请求首页异常" + responseEntity);
         }

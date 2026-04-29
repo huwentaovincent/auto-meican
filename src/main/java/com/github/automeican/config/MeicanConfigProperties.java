@@ -15,10 +15,12 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "meican.config",ignoreInvalidFields = true)
 @Configuration
 public class MeicanConfigProperties {
-    private String client_id = "Xqr8w0Uk4ciodqfPwjhav5rdxTaYepD";
-    private String client_secret = "vD11O6xI9bG3kqYRu9OyPAHkRGxLh4E";
-    private String baseUrl = "https://www.meican.com";
-    private String addressUniqueId = "9a685dc748e5";
-    private String sysAccount = "18762036036@shinho.net.cn";
+    private String client_id;
+    private String client_secret;
+    private String baseUrl;
+    private String addressUniqueId;
+    private String sysAccount;
+    private String calendarTitle;
+    private Integer defaultDateOffsetDays;
 
 }

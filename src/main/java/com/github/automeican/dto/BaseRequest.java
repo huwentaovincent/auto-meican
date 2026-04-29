@@ -13,6 +13,6 @@ import java.io.Serializable;
  **/
 @Data
 public class BaseRequest implements Serializable {
-    private String username;//=18762036036@shinho.net.cn
-    private String password;//=Shinho123
+    private String username;
+    private String password;
 }

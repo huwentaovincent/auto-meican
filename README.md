@@ -1,40 +1,127 @@
 # auto-meican
-美餐提前预定神器
 
-## 美餐MCP 服务器
-```
-url
-http://localhost(替换为你的服务器地址):8080/sse
+美餐点餐agent：Spring Boot MCP 服务 + Google ADK Agent。
 
-请求头
-Content-Type=application/json
-Authorization=Bearer xxx(替换为你的美餐账号)
+## 架构
+
+```mermaid
+flowchart LR
+    User["用户"] --> Agent["meican_assistant\nGoogle ADK Agent"]
+    Agent -->|"MCP SSE"| Server["auto-meican\nSpring Boot MCP Server"]
+    Server --> Tools["MCP Tools\nDishService / AccountService"]
+    Tools --> DB[("SQLite\n./data/meican.db")]
+    Tools --> Meican["Meican Web/API"]
 ```
 
-## 点餐流程
-1,配置账号
-请求添加美餐账号接口: 
+## 目录约定
+
+- `src/main/java`：Spring Boot 后端、MCP 工具、点餐业务逻辑。
+- `src/main/resources/db/schema.sql`：SQLite 表结构初始化脚本。
+- `meican_assistant`：ADK agent 入口，导出 `root_agent`。
+- `scripts`：本地启动脚本。
+- `data`：本地运行数据库目录
+
+
+## 配置
+
+所有本地配置统一放在根目录 `.env`：
+
+```bash
+cp .env.example .env
 ```
-/api/meicanAccount/addAccount
+
+至少填写：
+
+```properties
+MEICAN_ACCOUNT=你的美餐账号
+DEEPSEEK_API_KEY=你的模型 API Key
 ```
-参数示例
-```json
-{
-  "accountName": "//美餐账号必填",
-  "accountCookie": "//(cookie和password二选一即可)www.meican.com 获取的cookie",
-  "accountPassword": "//(cookie和password二选一即可)美餐密码，"
-}
+
+常用配置：
+
+```properties
+SERVER_PORT=8080
+MEICAN_DB_PATH=./data/meican.db
+MEICAN_MCP_URL=http://localhost:8080/sse
+ADK_PORT=8081
+MEICAN_DEFAULT_DATE_OFFSET_DAYS=0
+MEICAN_CALENDAR_TITLE=
 ```
-2,添加预定任务
-请求添加预定任务接口：
+
+## 本地启动
+
+初始化 agent 虚拟环境：
+
+```bash
+./scripts/setup_agent.sh
 ```
-/api/meicanTask/addTask
+
+分别启动 Spring Boot MCP 服务和 ADK Agent：
+
+```bash
+./scripts/run_server.sh
+./scripts/run_meican_agent.sh
 ```
-参数示例
-```json
-{
-  "accountName": "//美餐账号必填",
-  "orderDate": "2022-10-08",
-  "orderDish": "//预定的菜品名称，关键字匹配美餐菜单即可，不匹配会默认点获取到的第一个菜品"
-}
+
+首次配置美餐账号，cookie 和密码二选一；如果同时有 cookie 和密码，会优先用 cookie，cookie 失效时 fallback 到密码：
+
+```bash
+curl -X POST http://localhost:8080/api/meicanAccount/addAccount \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "accountName": "你的美餐账号",
+    "accountCookie": "remember=xxxx",
+    "accountPassword": ""
+  }'
+```
+
+也可以一条命令同时启动后端和 agent：
+
+```bash
+./scripts/run_all.sh
+```
+
+默认入口：
+
+- MCP SSE: `http://localhost:8080/sse`
+- ADK Web: `http://localhost:8081`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+
+## Docker
+
+Docker 只打包 Spring Boot 后端；ADK agent 用本地 bash/venv 跑，避免每次构建下载大量 Python 依赖。
+
+```bash
+docker compose up --build
+```
+
+Docker 下 SQLite 数据会落在宿主机 `./data/meican.db`。
+
+## 测试
+
+```bash
+./mvnw test
+```
+
+## Agent 流程
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant A as ADK Agent
+    participant M as MCP Toolset
+    participant S as Spring MCP Server
+    participant B as 美餐业务服务
+    participant X as SQLite / Meican API
+
+    U->>A: 今天有什么吃的？
+    A->>M: 调用 dishList(date=today)
+    M->>S: SSE MCP 请求
+    S->>B: DishService.dishList
+    B->>X: 认证并查询菜单
+    X-->>B: 菜品列表
+    B-->>S: JsonResult
+    S-->>M: MCP tool result
+    M-->>A: 工具结果
+    A-->>U: 中文整理后的菜单
 ```
